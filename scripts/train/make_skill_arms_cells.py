@@ -229,6 +229,20 @@ PASSES = 2
 ADAPTER_ARMS = {"sk_a2_P": "p", "sk_a2_O": "o"}
 ARMS = ["sk_a2", "sk_a2_P", "sk_a2_O"]
 assert len(TASKS) == 32 and len(_DEV8) == 8 and set(TASKS) <= set(SPLIT_OF), sorted(set(TASKS) - set(SPLIT_OF))
+PREVIEW = False
+# r169p EARLY LOOK AT P (user 2026-11-28: 'can we now test the P on the test set? 6 tasks against sk_a2'): sk_a2 vs sk_a2 + adapter
+# P on the 6 RTEST24 tasks every agent solves only sometimes (all arms pooled: pyirf-193 17/30, pySHACL-285 16/42, compress_pickle-28
+# 33/52, policyuniverse-147 35/52, lizard-144 17/24, pint-pandas-264 22/30), 2 passes = 24 runs. A smoke test + early signal, NOT
+# the decision: r169 (all 32 tasks, base vs P vs O) decides; these 6 tasks run again there. Comment this block out to rebuild r169.
+OUT = ROOT / "kaggle/cells_skill_r169p"
+TASKS = sorted(["cta-observatory__pyirf-193", "RDFLib__pySHACL-285", "lucianopaz__compress_pickle-28",
+                "Netflix-Skunkworks__policyuniverse-147", "terryyin__lizard-144", "hgrecco__pint-pandas-264"])
+STOP_H = 2.5  # 24 runs at 2 at once (~7 min each) ~ 1.4 h + setup ~0.3 h; the guard only stops NEW runs
+PASSES = 2
+ADAPTER_ARMS = {"sk_a2_P": "p"}
+ARMS = ["sk_a2", "sk_a2_P"]
+PREVIEW = True
+assert set(TASKS) <= set(RTEST24) and len(TASKS) == 6
 
 
 ADAPTER_ARMS = globals().get("ADAPTER_ARMS", {})  # r169 (final test, set in its block above): arm -> adapter name
@@ -794,6 +808,8 @@ def main():
         c5 += BARS_CELL5.format(code={"loop_report.py": (ROOT / "scripts/mine_bank/loop_report.py").read_text(),
                                       "selfdistill_episodes.py": (ROOT / "scripts/train/selfdistill_episodes.py").read_text()},
                                 base=ARMS[0], adapter_arms=[a for a in ARMS if a in ADAPTER_ARMS])
+        if globals().get("PREVIEW"):  # r169p: an early look, not the decision
+            c5 = must_replace(c5, "FINAL TEST DECISION: ", "EARLY LOOK ON 6 TASKS (NOT the decision; r169 on all 32 decides): ")
     (OUT / "cell5_summary.py").write_text(c5)
     print("wrote", OUT.relative_to(ROOT), sorted(p.name for p in OUT.iterdir()))
 
