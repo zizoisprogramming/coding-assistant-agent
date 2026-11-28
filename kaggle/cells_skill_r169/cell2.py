@@ -159,8 +159,16 @@ for arm, files in ARM_FILES.items():
 ADAPTER_ARMS = {'sk_a2_P': 'p', 'sk_a2_O': 'o'}
 ALL_ADAPTERS = WORKING_DIR / 'all_adapters'
 shutil.rmtree(ALL_ADAPTERS, ignore_errors=True)
-for _arm, _name in ADAPTER_ARMS.items():
+for _arm, _name in list(ADAPTER_ARMS.items()):
     _ad = sorted(glob.glob(f'/kaggle/input/**/adapter_{_name}/best/adapter_config.json', recursive=True))
+    if not _ad:  # the training output has no best/: no checkpoint passed its safety check (it drifted): not tested
+        _out = sorted(glob.glob(f'/kaggle/input/**/adapter_{_name}/**/adapter_config.json', recursive=True))
+        assert _out, f'attach the {_name.upper()} training output (a dataset with adapter_{_name}/) once'
+        print(f'SKIPPED {_arm}: its training output has no best/ (no checkpoint passed the safety check) -> not tested', flush=True)
+        ARMS.remove(_arm)
+        del ADAPTER_ARMS[_arm]
+        shutil.rmtree(SUB_ROOT / _arm, ignore_errors=True)
+        continue
     assert len(_ad) == 1, f'attach the {_name.upper()} training output (adapter_{_name}/best) exactly once; found {_ad}'
     _src = Path(_ad[0]).parent
     _cfg = json.loads((_src / 'adapter_config.json').read_text())
@@ -170,6 +178,8 @@ for _arm, _name in ADAPTER_ARMS.items():
     print(f"{_arm}: adapter {_name} from {_src} | r {_cfg['r']} alpha {_cfg['lora_alpha']} | "
           f"{(_src / 'adapter_model.safetensors').stat().st_size / 1e6:.0f} MB |",
           [l for l in (SUB_ROOT / _arm / 'agent.yaml').read_text().splitlines() if l.startswith(('model:', 'adapter:'))], flush=True)
+assert ADAPTER_ARMS, 'no adapter left to test (both training outputs lack best/): send me this output'
+print('ARMS TESTED:', ARMS, flush=True)
 _tot = sum(p.stat().st_size for a in ARMS for p in (SUB_ROOT / a).rglob('*') if p.is_file()) / len(ARMS)
 print(f'submission size per arm (mean): {_tot / 1e6:.0f} MB (the scorer allows < 3 GiB)')
 

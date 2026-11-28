@@ -73,7 +73,7 @@ shutil.copy(_code_dir / 'loop_report.py', _code_dir / 'mine_bank' / 'loop_report
 (_code_dir / 'train').mkdir(exist_ok=True)
 shutil.copy(_code_dir / 'selfdistill_episodes.py', _code_dir / 'train' / 'selfdistill_episodes.py')
 _rt = sorted(t for t in ROWS if SPLIT_OF.get(t) == 'rtest')
-BASE, ADAPTED = 'sk_a2', ['sk_a2_P', 'sk_a2_O']
+BASE, ADAPTED = 'sk_a2', [a for a in ['sk_a2_P', 'sk_a2_O'] if a in ARMS]  # a skipped adapter arm is not judged
 _lr = {}
 for _name, _tasks in (('rtest', _rt), ('all', sorted(ROWS))):
     _tokdir = globals().get('MODEL_PATH')  # cell 3's model folder (tokenizer.json: thinking length in tokens)

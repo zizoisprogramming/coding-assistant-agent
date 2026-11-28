@@ -93,12 +93,12 @@ print('served models:', _served)
 assert str(MODEL_PATH) in _served, 'vLLM does not serve the model: stop and send me this output'
 
 # r169: both adapters served (the scorer's discover_adapters -> --lora-modules), and they change the model a little
-for _n in ['o', 'p']:
+for _n in sorted(ADAPTER_ARMS.values()):  # the adapters left after cell 2 (a skipped one is not served)
     assert _n in _served, f'vLLM does not serve adapter {_n}: stop and send me this output'
 def _ask(model):
     body = {'model': model, 'max_tokens': 60, 'temperature': 0, 'messages': [{'role': 'user', 'content':
             'You are fixing a bug in /workspace. What is your first tool call? Answer in one line.'}]}
     req = _url.Request(_base + '/chat/completions', data=_json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
     return _json.load(_url.urlopen(req))['choices'][0]['message'].get('content')
-for _m in [str(MODEL_PATH)] + ['o', 'p']:  # greedy: all answer sensibly, the adapters usually a little differently
+for _m in [str(MODEL_PATH)] + sorted(ADAPTER_ARMS.values()):  # greedy: all answer sensibly, the adapters usually a little differently
     print(f'{_m[-30:]:>30}:', repr(_ask(_m)), flush=True)

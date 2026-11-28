@@ -566,8 +566,16 @@ ADAPTER_CELL2 = '''
 ADAPTER_ARMS = {adapter_arms!r}
 ALL_ADAPTERS = WORKING_DIR / 'all_adapters'
 shutil.rmtree(ALL_ADAPTERS, ignore_errors=True)
-for _arm, _name in ADAPTER_ARMS.items():
+for _arm, _name in list(ADAPTER_ARMS.items()):
     _ad = sorted(glob.glob(f'/kaggle/input/**/adapter_{{_name}}/best/adapter_config.json', recursive=True))
+    if not _ad:  # the training output has no best/: no checkpoint passed its safety check (it drifted): not tested
+        _out = sorted(glob.glob(f'/kaggle/input/**/adapter_{{_name}}/**/adapter_config.json', recursive=True))
+        assert _out, f'attach the {{_name.upper()}} training output (a dataset with adapter_{{_name}}/) once'
+        print(f'SKIPPED {{_arm}}: its training output has no best/ (no checkpoint passed the safety check) -> not tested', flush=True)
+        ARMS.remove(_arm)
+        del ADAPTER_ARMS[_arm]
+        shutil.rmtree(SUB_ROOT / _arm, ignore_errors=True)
+        continue
     assert len(_ad) == 1, f'attach the {{_name.upper()}} training output (adapter_{{_name}}/best) exactly once; found {{_ad}}'
     _src = Path(_ad[0]).parent
     _cfg = json.loads((_src / 'adapter_config.json').read_text())
@@ -577,20 +585,22 @@ for _arm, _name in ADAPTER_ARMS.items():
     print(f"{{_arm}}: adapter {{_name}} from {{_src}} | r {{_cfg['r']}} alpha {{_cfg['lora_alpha']}} | "
           f"{{(_src / 'adapter_model.safetensors').stat().st_size / 1e6:.0f}} MB |",
           [l for l in (SUB_ROOT / _arm / 'agent.yaml').read_text().splitlines() if l.startswith(('model:', 'adapter:'))], flush=True)
+assert ADAPTER_ARMS, 'no adapter left to test (both training outputs lack best/): send me this output'
+print('ARMS TESTED:', ARMS, flush=True)
 _tot = sum(p.stat().st_size for a in ARMS for p in (SUB_ROOT / a).rglob('*') if p.is_file()) / len(ARMS)
 print(f'submission size per arm (mean): {{_tot / 1e6:.0f}} MB (the scorer allows < 3 GiB)')
 '''
 
 ADAPTER_CELL3 = '''
 # r169: both adapters served (the scorer's discover_adapters -> --lora-modules), and they change the model a little
-for _n in {names!r}:
+for _n in sorted(ADAPTER_ARMS.values()):  # the adapters left after cell 2 (a skipped one is not served)
     assert _n in _served, f'vLLM does not serve adapter {{_n}}: stop and send me this output'
 def _ask(model):
     body = {{'model': model, 'max_tokens': 60, 'temperature': 0, 'messages': [{{'role': 'user', 'content':
             'You are fixing a bug in /workspace. What is your first tool call? Answer in one line.'}}]}}
     req = _url.Request(_base + '/chat/completions', data=_json.dumps(body).encode(), headers={{'Content-Type': 'application/json'}})
     return _json.load(_url.urlopen(req))['choices'][0]['message'].get('content')
-for _m in [str(MODEL_PATH)] + {names!r}:  # greedy: all answer sensibly, the adapters usually a little differently
+for _m in [str(MODEL_PATH)] + sorted(ADAPTER_ARMS.values()):  # greedy: all answer sensibly, the adapters usually a little differently
     print(f'{{_m[-30:]:>30}}:', repr(_ask(_m)), flush=True)
 '''
 
@@ -608,7 +618,7 @@ shutil.copy(_code_dir / 'loop_report.py', _code_dir / 'mine_bank' / 'loop_report
 (_code_dir / 'train').mkdir(exist_ok=True)
 shutil.copy(_code_dir / 'selfdistill_episodes.py', _code_dir / 'train' / 'selfdistill_episodes.py')
 _rt = sorted(t for t in ROWS if SPLIT_OF.get(t) == 'rtest')
-BASE, ADAPTED = {base!r}, {adapter_arms!r}
+BASE, ADAPTED = {base!r}, [a for a in {adapter_arms!r} if a in ARMS]  # a skipped adapter arm is not judged
 _lr = {{}}
 for _name, _tasks in (('rtest', _rt), ('all', sorted(ROWS))):
     _tokdir = globals().get('MODEL_PATH')  # cell 3's model folder (tokenizer.json: thinking length in tokens)
