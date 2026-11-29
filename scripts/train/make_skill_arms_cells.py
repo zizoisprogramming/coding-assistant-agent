@@ -243,6 +243,17 @@ ADAPTER_ARMS = {"sk_a2_P": "p"}
 ARMS = ["sk_a2", "sk_a2_P"]
 PREVIEW = True
 assert set(TASKS) <= set(RTEST24) and len(TASKS) == 6
+# r170 DEV16 LOOK (user 2026-11-29: 'one on dev 16 p vs sk_a2 and another one dev 16 o vs sk_a2 one on each account'; asked
+# and answered: the 8 solvable dev16 (unseen by P and O; O trained on the 8 never-solved ones), 1 run per task per arm, P on
+# ziad23samer, O on engziadsamer): two notebooks, 8 tasks x 2 arms x 1 run = 16 runs each. Comment this block out to rebuild r169p.
+TASKS = list(_DEV8)
+PASSES = 1
+STOP_H = 1.5  # 16 runs at 2 at once (~6.5 min each) ~ 0.9 h + setup ~0.3 h; the guard only stops NEW runs
+R170 = [(ROOT / "kaggle/cells_skill_r170_P", {"sk_a2_P": "p"}, ["sk_a2", "sk_a2_P"]),
+        (ROOT / "kaggle/cells_skill_r170_O", {"sk_a2_O": "o"}, ["sk_a2", "sk_a2_O"])]
+OUT, ADAPTER_ARMS, ARMS = R170[0]
+DEV_LOOK = True
+assert len(TASKS) == 8 and all(SPLIT_OF[t] != "rtest" for t in TASKS)
 
 
 ADAPTER_ARMS = globals().get("ADAPTER_ARMS", {})  # r169 (final test, set in its block above): arm -> adapter name
@@ -808,7 +819,11 @@ def main():
         c5 += BARS_CELL5.format(code={"loop_report.py": (ROOT / "scripts/mine_bank/loop_report.py").read_text(),
                                       "selfdistill_episodes.py": (ROOT / "scripts/train/selfdistill_episodes.py").read_text()},
                                 base=ARMS[0], adapter_arms=[a for a in ARMS if a in ADAPTER_ARMS])
-        if globals().get("PREVIEW"):  # r169p: an early look, not the decision
+        if globals().get("DEV_LOOK"):  # r170: dev16 look; the bars judge all the run's tasks (none is rtest)
+            c5 = must_replace(c5, "_rt = sorted(t for t in ROWS if SPLIT_OF.get(t) == 'rtest')", "_rt = sorted(ROWS)  # r170: the 8 dev16 tasks")
+            c5 = must_replace(c5, "('RTEST24 solves >= base'", "('solves >= base'")
+            c5 = must_replace(c5, "FINAL TEST DECISION: ", "DEV16 LOOK (8 tasks, 1 run each; NOT the decision): ")
+        elif globals().get("PREVIEW"):  # r169p: an early look, not the decision
             c5 = must_replace(c5, "FINAL TEST DECISION: ", "EARLY LOOK ON 6 TASKS (NOT the decision; r169 on all 32 decides): ")
     (OUT / "cell5_summary.py").write_text(c5)
     print("wrote", OUT.relative_to(ROOT), sorted(p.name for p in OUT.iterdir()))
@@ -820,6 +835,9 @@ if __name__ == "__main__":
         for k, part in enumerate(SHARDS, 1):
             OUT, TASKS = base.with_name(f"{base.name}_s{k}"), part
             STOP_H = (SHARD_STOP_H or {}).get(k, STOP_H)  # r166: per-notebook guard (the accounts have different hours left)
+            main()
+    elif globals().get("R170"):  # r170: one notebook per adapter
+        for OUT, ADAPTER_ARMS, ARMS in R170:
             main()
     else:
         main()
