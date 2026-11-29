@@ -276,6 +276,13 @@ ADAPTER_ARMS = {"sk_a2_A": "oa"}
 ARMS = ["sk_a2", "sk_a2_A"]
 DEV_LOOK = True
 assert len(TASKS) == 8
+# r173 DEV16 LOOK AT B (user 2026-11-29: 'Dev16 look at B', account ziadsamer): sk_a2 vs sk_a2 + adapter ob (run B = labels
+# only from zero; ziadsamer/fork-2-of-generation-all-shards-gpu's adapter_ob/best attached as a notebook input), the 8 solvable
+# dev16 x 1 run = 16 runs, as r172. Comment this block out to rebuild r172.
+OUT = ROOT / "kaggle/cells_skill_r173_B"
+ADAPTER_ARMS = {"sk_a2_B": "ob"}
+ARMS = ["sk_a2", "sk_a2_B"]
+assert TASKS == list(_DEV8) and PASSES == 1 and STOP_H == 1.5 and DEV_LOOK
 
 
 ADAPTER_ARMS = globals().get("ADAPTER_ARMS", {})  # r169 (final test, set in its block above): arm -> adapter name
