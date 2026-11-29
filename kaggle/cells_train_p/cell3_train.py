@@ -6,7 +6,7 @@ cmd = [sys.executable, '-u', str(CODE / 'train_pref.py'), '--model', str(MODEL_P
        '--alpha', str(CONFIG['alpha']), '--accum', str(CONFIG['accum']), '--clip', str(CONFIG['clip']), '--beta', str(CONFIG['beta']),
        '--sft-weight', str(CONFIG['sft_weight']), '--seed', str(CONFIG['seed']), '--copy-tokens', str(CONFIG['copy_tokens']),
        '--train-tokens', str(CONFIG['kto_tokens']), '--val-tokens', str(CONFIG['val_tokens']), '--evals', str(CONFIG['evals']),
-       '--session-hours', str(CONFIG['session_hours']), '--max-len', '16384']
+       '--session-hours', str(CONFIG['session_hours']), '--max-len', '16384', *EXTRA_ARGS]
 env = dict(os.environ, PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True', OMP_NUM_THREADS='4')
 T0 = time.time()
 for attempt in range(3):

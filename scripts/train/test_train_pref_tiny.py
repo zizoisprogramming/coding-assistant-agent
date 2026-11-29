@@ -121,4 +121,28 @@ hp2, logp2 = run_on("samples_p.pt", WORK / "p_budget", "--copy-tokens", "500", "
 ho2, logo2 = run_on("samples_o.pt", WORK / "o_budget", "--copy-tokens", "500", "--train-tokens", "700", "--max-steps", "1")
 print(f"8. copy budget 500 tokens: P fingerprint {fp(logp2)} | O fingerprint {fp(logo2)}")
 assert fp(logp2) == fp(logo2), "P and O must copy the same segments"
+# 9. run A (2026-11-29): continue O from its adapter on labels it never saw, labels only
+n_o2 = int(next(l for l in logo2.splitlines() if "copy " in l and "KTO " in l and "segments" in l).split("KTO ")[1].split(")")[0])
+ha, loga = run_on("samples_o.pt", WORK / "a", "--init-adapter", str(WORK / "o" / "final"), "--skip-kto-tokens", "700",
+                  "--skip-expect", str(n_o2), "--no-copy-train", "--copy-tokens", "500")
+va = [x for x in ha if x["type"] == "val"]
+skip_line = next(l for l in loga.splitlines() if l.startswith("skipped the earlier run's"))
+comp = next(l for l in loga.splitlines() if "copy " in l and "KTO " in l and "segments" in l)
+print(f"9. A: {skip_line.strip()} | {comp.split('trained;')[1].split(')')[0].strip()} | start margin {va[0]['margin']:+.4f} "
+      f"(O final {vo[-1]['margin']:+.4f}) -> {va[-1]['margin']:+.4f}")
+assert f"skipped the earlier run's {n_o2} KTO segments" in skip_line and "copy 0," in comp
+assert abs(va[0]["margin"] - vo[-1]["margin"]) < 1e-3, "A must start where O ended (policy = O, reference = base)"
+assert "started from adapter" in loga and va[0]["nll_good"] > 0, "copy samples stay in validation"
+p_bad = subprocess.run([PY, TRAIN, "--model", CKPT, "--samples", str(WORK / "samples_o.pt"), "--out", str(WORK / "a_bad"),
+                        "--attn", "eager", "--r", "4", "--alpha", "8", "--skip-kto-tokens", "700", "--skip-expect",
+                        str(n_o2 + 1), "--max-steps", "1"], capture_output=True, text=True)
+print(f"   wrong --skip-expect stops: {p_bad.returncode != 0 and 'samples / caps / seed differ' in p_bad.stderr}")
+assert p_bad.returncode != 0 and "samples / caps / seed differ" in p_bad.stderr
+# 10. run B: steps only from zero (labels only, copy samples in validation only)
+hb, logb = run_on("samples_o.pt", WORK / "b", "--no-copy-train")
+vb = [x for x in hb if x["type"] == "val"]
+tb = [x for x in hb if x["type"] == "train"]
+print(f"10. B: margin {vb[0]['margin']:+.4f} -> {vb[-1]['margin']:+.4f} | copy part max {max(abs(x['sft']) for x in tb):.4f} | "
+      f"passes' NLL measured {vb[0]['nll_good']:.4f} -> {vb[-1]['nll_good']:.4f}")
+assert abs(vb[0]["margin"]) < 1e-3 and vb[-1]["margin"] > 0.05 and max(abs(x["sft"]) for x in tb) == 0 and vb[0]["nll_good"] > 0
 print("OK")

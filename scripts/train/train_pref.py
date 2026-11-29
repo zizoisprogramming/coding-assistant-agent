@@ -150,6 +150,14 @@ def main():
     ap.add_argument("--save-every", type=int, default=10)
     ap.add_argument("--max-steps", type=int, default=0)
     ap.add_argument("--session-hours", type=float, default=0)
+    ap.add_argument("--init-adapter", default="", help="start from this saved adapter (its adapter_model.safetensors) instead of "
+                    "zero; the reference stays the base model (computed before the load)")
+    ap.add_argument("--skip-kto-tokens", type=int, default=0, help="leave out the KTO segments an earlier run with this "
+                    "--train-tokens (same samples, caps and seed) selected: train on labels it never saw")
+    ap.add_argument("--skip-expect", type=int, default=0, help="with --skip-kto-tokens: the earlier run's KTO segment count "
+                    "(its log: 'KTO N'); stop if the re-selection differs")
+    ap.add_argument("--no-copy-train", action="store_true", help="train on labels only: copy-only samples stay in "
+                    "validation (the drift check) but are not trained")
     args = ap.parse_args()
     t_start = time.time()
     rank, world = setup()
@@ -179,8 +187,19 @@ def main():
         s["idx"] = i
     only_copy = lambda xs: [s for s in xs if s["copy"] and not s["kto"]]
     with_kto = lambda xs: [s for s in xs if s["kto"]]
-    train = (select_budget(with_kto([s for s in samples if s["split"] == "train"]), args.train_tokens, args.seed) +
-             select_budget(only_copy([s for s in samples if s["split"] == "train"]), args.copy_tokens, args.seed))
+    pool_kto = with_kto([s for s in samples if s["split"] == "train"])
+    if args.skip_kto_tokens:  # continue run: the earlier run's KTO picks (same pool, budget, seed) are left out
+        seen = select_budget(pool_kto, args.skip_kto_tokens, args.seed)
+        assert not args.skip_expect or len(seen) == args.skip_expect, \
+            f"re-selected {len(seen)} KTO segments, the earlier run trained {args.skip_expect}: samples / caps / seed differ"
+        ids = {id(s) for s in seen}
+        pool_kto = [s for s in pool_kto if id(s) not in ids]
+        log(f"skipped the earlier run's {len(seen)} KTO segments ({sum(len(s['input_ids']) for s in seen) / 1e6:.2f}M tokens); "
+            f"{len(pool_kto)} unseen KTO segments left ({sum(len(s['input_ids']) for s in pool_kto) / 1e6:.2f}M tokens)",
+            0, int(os.environ.get('RANK', 0)))
+    train = (select_budget(pool_kto, args.train_tokens, args.seed + (1 if args.skip_kto_tokens else 0)) +
+             ([] if args.no_copy_train else
+              select_budget(only_copy([s for s in samples if s["split"] == "train"]), args.copy_tokens, args.seed)))
     val = (select_budget(with_kto([s for s in samples if s["split"] == "val"]), args.val_tokens, args.seed) +
            select_budget(only_copy([s for s in samples if s["split"] == "val"]), args.val_tokens, args.seed))
     samples = train + val  # the reference pass covers only what is used
@@ -237,6 +256,22 @@ def main():
         ref = torch.zeros(0, dtype=torch.float64)
         log("no KTO samples (adapter P: copy only): no reference pass", 0, rank)
 
+    if args.init_adapter and not resumed:  # after the reference pass: the reference is the base model, the policy starts here
+        from safetensors.torch import load_file
+        from int4_lora import Int4LoRALinear
+        cfg = json.loads((Path(args.init_adapter) / "adapter_config.json").read_text())
+        assert cfg["r"] == args.r and cfg["lora_alpha"] == args.alpha, f"init adapter r {cfg['r']} alpha {cfg['lora_alpha']} != --r / --alpha"
+        sd = load_file(str(Path(args.init_adapter) / "adapter_model.safetensors"))
+        n = 0
+        for name, mod in model.named_modules():
+            if isinstance(mod, Int4LoRALinear) and mod.r:
+                for part in ("lora_A", "lora_B"):
+                    w = getattr(mod, part)
+                    w.data.copy_(sd.pop(f"base_model.model.{name}.{part}.weight").to(w.device, w.dtype))
+                    n += 1
+        assert n and not sd, f"init adapter does not match the model: {n} loaded, {len(sd)} left over"
+        log(f"started from adapter {args.init_adapter}: {n} LoRA matrices loaded "
+            f"(B max |w| {max(float(p.detach().abs().max()) for p in params[1::2]):.4g})", 0, rank)
     opt = torch.optim.AdamW(params, lr=args.lr, betas=(0.9, 0.999), weight_decay=0.0)
     per_epoch = math.ceil(len(train) / (world * args.accum))
     plan = {"total": max(1, int(per_epoch * args.epochs)), "best": None, "nll0": None}

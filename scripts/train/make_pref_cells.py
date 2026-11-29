@@ -134,7 +134,9 @@ T_CELL2 = '''# 2. Setup ({variant}): the training code (scripts/train/int4_lora.
 import glob, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 assert sys.version_info[:2] == (3, 12), 'Python 3.12 GPU notebook (a pinned copy of an old GPU notebook)'
-VARIANT = {variant!r}  # 'p' = copy the best passes; 'o' = the same copy + the one-rule good / bad labels
+VARIANT = {variant!r}  # 'p' = copy the best passes; 'o' = the same copy + the one-rule good / bad labels; 'oa' = O continued
+# on labels it never saw (labels only); 'ob' = labels only from zero (2026-11-29)
+SAMPLE_SET = {sample_set!r}  # the samples file these train on (samples_<set>.pt)
 WORKING_DIR = Path('/kaggle/working')
 CODE = WORKING_DIR / 'train_code'
 CODE.mkdir(parents=True, exist_ok=True)
@@ -142,21 +144,21 @@ for name, text in {code!r}.items():
     (CODE / name).write_text(text)
 # The SAME for P and O (E1): only the labels differ. Token budgets = the GPU time (~60 tok/s training, ~180 tok/s forward).
 CONFIG = dict(lr=2e-5, r=16, alpha=16, accum=2, warmup=5, epochs=1.0, clip=1.0, beta=5.0, sft_weight=1.0, seed=20261125,
-              copy_tokens={copy_tokens}, kto_tokens={kto_tokens}, val_tokens={val_tokens}, evals=3,
+              copy_tokens={copy_tokens}, kto_tokens={kto_tokens}, val_tokens={val_tokens}, evals={evals},
               fastapi_rich_cap=100_000,  # tokens of the optional fastapi / rich slice, per part (copy, KTO): ~10%
               session_hours={session_hours})  # pause guard: Kaggle ends sessions at 12 h
 _m = sorted(p for p in glob.glob('/kaggle/input/models/google/gemma-4/**/gemma-4-31b-it-qat-w4a16-ct/*', recursive=True)
             if Path(p, 'config.json').exists())
 assert _m, 'attach the model google/gemma-4 -> gemma-4-31b-it-qat-w4a16-ct'
 MODEL_PATH = Path(_m[-1])
-_s = sorted(glob.glob(f'/kaggle/input/**/samples_{{VARIANT}}.pt', recursive=True))
-assert len(_s) == 1, f'attach the samples output (a dataset holding pref_samples/samples_{{VARIANT}}.pt) once; found {{_s}}'
+_s = sorted(glob.glob(f'/kaggle/input/**/samples_{{SAMPLE_SET}}.pt', recursive=True))
+assert len(_s) == 1, f'attach the samples output (a dataset holding pref_samples/samples_{{SAMPLE_SET}}.pt) once; found {{_s}}'
 SAMPLES = Path(_s[0])
-_fr = sorted(glob.glob(f'/kaggle/input/**/samples_{{VARIANT}}_fastapi_rich.pt', recursive=True))  # optional: the local slice
+_fr = sorted(glob.glob(f'/kaggle/input/**/samples_{{SAMPLE_SET}}_fastapi_rich.pt', recursive=True))  # optional: the local slice
 SAMPLE_ARGS = [str(SAMPLES)] + ([f"{{_fr[0]}}:{{CONFIG['fastapi_rich_cap']}}"] if _fr else [])
 print('fastapi / rich slice:', _fr[0] if _fr else 'not attached', flush=True)
 _rep = SAMPLES.parent / 'report.json'
-print('model', MODEL_PATH, '| samples', SAMPLES, '| samples report:', json.loads(_rep.read_text()).get(VARIANT) if _rep.exists() else '-')
+print('model', MODEL_PATH, '| samples', SAMPLES, '| samples report:', json.loads(_rep.read_text()).get(SAMPLE_SET) if _rep.exists() else '-')
 TRAIN_OUT = WORKING_DIR / f'adapter_{{VARIANT}}'
 _prev = sorted(glob.glob(f'/kaggle/input/**/adapter_{{VARIANT}}/last/trainer_state.pt', recursive=True))
 if _prev and not (TRAIN_OUT / 'last' / 'trainer_state.pt').exists():  # a second session continues the first
@@ -165,6 +167,8 @@ if _prev and not (TRAIN_OUT / 'last' / 'trainer_state.pt').exists():  # a second
     print('RESUMING from', Path(_prev[0]).parent.parent)
 else:
     print('fresh LoRA (B = 0: step 0 = the base model)')
+EXTRA_ARGS = {extra_args!r}{extra_setup}
+print('extra training args:', EXTRA_ARGS, flush=True)
 
 
 def stream(cmd, env=None):
@@ -186,7 +190,7 @@ cmd = [sys.executable, '-u', str(CODE / 'train_pref.py'), '--model', str(MODEL_P
        '--alpha', str(CONFIG['alpha']), '--accum', str(CONFIG['accum']), '--clip', str(CONFIG['clip']), '--beta', str(CONFIG['beta']),
        '--sft-weight', str(CONFIG['sft_weight']), '--seed', str(CONFIG['seed']), '--copy-tokens', str(CONFIG['copy_tokens']),
        '--train-tokens', str(CONFIG['kto_tokens']), '--val-tokens', str(CONFIG['val_tokens']), '--evals', str(CONFIG['evals']),
-       '--session-hours', str(CONFIG['session_hours']), '--max-len', '16384']
+       '--session-hours', str(CONFIG['session_hours']), '--max-len', '16384', *EXTRA_ARGS]
 env = dict(os.environ, PYTORCH_CUDA_ALLOC_CONF='expandable_segments:True', OMP_NUM_THREADS='4')
 T0 = time.time()
 for attempt in range(3):
@@ -225,6 +229,9 @@ print(f"TRAINING {report['status']}: " + (f"adapter_{VARIANT}/best is the one th
 '''
 
 
+OA_SETUP = '\n# run A: start from O\'s best adapter (the training output of engziadsamer/arms-again: adapter_o/best)\n_init = sorted(glob.glob(\'/kaggle/input/**/adapter_o/best/adapter_config.json\', recursive=True))\nassert len(_init) == 1, f"attach O\'s training output (adapter_o/best) once; found {{_init}}"\nEXTRA_ARGS += [\'--init-adapter\', str(Path(_init[0]).parent)]\nprint("starting from O\'s adapter", Path(_init[0]).parent, json.loads(Path(_init[0]).read_text())[\'r\'], flush=True)'
+
+
 def main():
     s_code = {n: (T / n).read_text() for n in ("pref_episodes.py", "selfdistill_episodes.py", "build_samples.py")}
     s_code["render_traces.py"] = (ROOT / "scripts/render_traces.py").read_text()
@@ -234,12 +241,25 @@ def main():
     (out / "cell2.py").write_text(S_CELL2.replace("{{", "{").replace("}}", "}"))  # written as is, not a template
     print("wrote", out.relative_to(ROOT), sorted(p.name for p in out.iterdir()))
     t_code = {n: (T / n).read_text() for n in ("int4_lora.py", "train_sft.py", "train_pref.py")}
-    budgets = dict(copy_tokens=1_000_000, val_tokens=80_000, session_hours=10.0)
-    for v in ("p", "o"):
+    budgets = dict(copy_tokens=1_000_000, val_tokens=80_000)
+    # run A / B (user 2026-11-29: 'continue O on the eng account, steps only on a new one'; A labels only; eng 9.5 quota h):
+    # A = O's best + labels O never saw (O's 600k-token KTO picks re-selected and left out; O trained 56 KTO segments);
+    # B = labels only from zero. Copy samples stay in validation only (the drift check). 2 mid-run validations (~10 min each).
+    variants = {
+        "p": dict(sample_set="p", kto_tokens=600_000, evals=3, session_hours=10.0, extra_args=[], extra_setup=""),
+        "o": dict(sample_set="o", kto_tokens=600_000, evals=3, session_hours=10.0, extra_args=[], extra_setup=""),
+        # A: 4.35 h = 9.5 / 2 - 0.4: load ~0.1 h + reference ~0.7 h + 4 validations ~0.7 h + 550k tokens at ~60 tok/s ~2.5 h
+        "oa": dict(sample_set="o", kto_tokens=550_000, evals=2, session_hours=4.35, extra_setup=OA_SETUP,
+                   extra_args=["--no-copy-train", "--skip-kto-tokens", "600000", "--skip-expect", "56"]),
+        # B: 10 h: load 0.1 + reference ~1.8 + validations ~0.7 + 1.4M tokens ~6.5 h
+        "ob": dict(sample_set="o", kto_tokens=1_400_000, evals=2, session_hours=10.0, extra_setup="",
+                   extra_args=["--no-copy-train"]),
+    }
+    for v, cfg in variants.items():
         out = ROOT / f"kaggle/cells_train_{v}"
         out.mkdir(parents=True, exist_ok=True)
         (out / "cell1.py").write_text((ROOT / "kaggle/cells_ood45_31b/cell1.py").read_text())
-        (out / "cell2_setup.py").write_text(T_CELL2.format(variant=v, code=t_code, kto_tokens=600_000, **budgets))
+        (out / "cell2_setup.py").write_text(T_CELL2.format(variant=v, code=t_code, **budgets, **cfg))
         (out / "cell3_train.py").write_text(T_CELL3)
         (out / "cell4_report.py").write_text(T_CELL4)
         print("wrote", out.relative_to(ROOT), sorted(p.name for p in out.iterdir()))
