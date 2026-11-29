@@ -265,6 +265,17 @@ STOP_H = 6.0  # 96 runs at 2 at once (~6.5 min each) ~ 5.2 h + setup ~0.3 h; the
 ADAPTER_ARMS = {"sk_a2_O": "o"}
 ARMS = ["sk_a2", "sk_a2_O"]
 assert len(TASKS) == 24
+# r172 DEV16 LOOK AT A (user 2026-11-29: 'dev16 8 tasks, 1 run, on a new account'): sk_a2 vs sk_a2 + adapter oa (run A = O
+# continued on unseen labels; training output adapter_oa/best, shared as a dataset) on the 8 solvable dev16, 16 runs, as r170.
+# Comment this block out to rebuild r171.
+OUT = ROOT / "kaggle/cells_skill_r172_A"
+TASKS = list(_DEV8)
+PASSES = 1
+STOP_H = 1.5
+ADAPTER_ARMS = {"sk_a2_A": "oa"}
+ARMS = ["sk_a2", "sk_a2_A"]
+DEV_LOOK = True
+assert len(TASKS) == 8
 
 
 ADAPTER_ARMS = globals().get("ADAPTER_ARMS", {})  # r169 (final test, set in its block above): arm -> adapter name
