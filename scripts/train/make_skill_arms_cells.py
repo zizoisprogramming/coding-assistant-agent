@@ -254,6 +254,17 @@ R170 = [(ROOT / "kaggle/cells_skill_r170_P", {"sk_a2_P": "p"}, ["sk_a2", "sk_a2_
 OUT, ADAPTER_ARMS, ARMS = R170[0]
 DEV_LOOK = True
 assert len(TASKS) == 8 and all(SPLIT_OF[t] != "rtest" for t in TASKS)
+# r171 O FINAL TEST (user 2026-11-29: 'lets continue with the O only yes'; asked + answered: another account, 2 runs per task):
+# sk_a2 vs sk_a2 + adapter O on RTEST24, 2 passes = 96 runs; the agreed bars decide (FINAL TEST DECISION). O's adapter comes as a
+# private dataset made from engziadsamer/arms-again's output (adapter_o/best). Comment this block out to rebuild r170.
+R170, DEV_LOOK, PREVIEW = None, False, False
+OUT = ROOT / "kaggle/cells_skill_r171"
+TASKS = sorted(RTEST24)
+PASSES = 2
+STOP_H = 6.0  # 96 runs at 2 at once (~6.5 min each) ~ 5.2 h + setup ~0.3 h; the guard only stops NEW runs; needs >= 12.8 quota h
+ADAPTER_ARMS = {"sk_a2_O": "o"}
+ARMS = ["sk_a2", "sk_a2_O"]
+assert len(TASKS) == 24
 
 
 ADAPTER_ARMS = globals().get("ADAPTER_ARMS", {})  # r169 (final test, set in its block above): arm -> adapter name
